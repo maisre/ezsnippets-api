@@ -1,13 +1,12 @@
 import { Logger, UnprocessableEntityException } from '@nestjs/common';
-import type { ShutterstockImage } from './interfaces';
-import type { ShutterstockService } from './shutterstock.service';
+import type { StockImage } from './providers/image-provider';
 import type { OpenaiService } from '../openai/openai.service';
 
 /**
  * Shared image-fill logic for pages and layouts.
  *
  * Two modes:
- * - quick: the user's keywords go to ONE Shutterstock search, and the results
+ * - quick: the user's keywords go to ONE stock photo search, and the results
  *   are handed out across every slot by shape. No AI call, no AI quota.
  * - smart: OpenAI writes a query per slot, one search per slot. Better fits,
  *   but needs OpenAI. If OpenAI fails (or the AI quota is spent), it falls back
@@ -31,7 +30,7 @@ export interface FillSlot {
 export interface FillPick {
   snippetId: string;
   token: string;
-  image: ShutterstockImage;
+  image: StockImage;
 }
 
 /** Reported back to the editor so it can say what happened. */
@@ -56,7 +55,11 @@ export interface FillInput {
 }
 
 export interface FillDeps {
-  shutterstock: ShutterstockService;
+  /** Search the chosen stock photo source (cached; see ImagesService.search). */
+  search: (
+    query: string,
+    perPage: number,
+  ) => Promise<{ images: StockImage[]; totalCount: number }>;
   openai: OpenaiService;
   /** Meters one AI request; throws when the org is over its daily limit. */
   consumeAi: () => Promise<void>;
@@ -75,7 +78,7 @@ export function perPageFor(slotCount: number): number {
   return Math.min(MAX_PER_PAGE, Math.max(MIN_PER_PAGE, slotCount * 3));
 }
 
-function aspectOf(image: ShutterstockImage): number {
+function aspectOf(image: StockImage): number {
   return image.aspect || (image.height ? image.width / image.height : 0);
 }
 
@@ -85,10 +88,10 @@ function aspectOf(image: ShutterstockImage): number {
  * the first unused image (Shutterstock's own relevance order) wins.
  */
 export function pickBest(
-  images: ShutterstockImage[],
+  images: StockImage[],
   targetAspect: number | null,
   used: Set<string> = new Set(),
-): ShutterstockImage | null {
+): StockImage | null {
   const candidates = images.filter((img) => !used.has(img.id));
   if (!candidates.length) return null;
   if (targetAspect === null) return candidates[0];
@@ -121,7 +124,7 @@ export function hardestFirst(slots: FillSlot[]): FillSlot[] {
 /** Hands out a pool of images across slots, never reusing one. */
 export function assignByShape(
   slots: FillSlot[],
-  pool: ShutterstockImage[],
+  pool: StockImage[],
   used: Set<string>,
 ): FillPick[] {
   const picks: FillPick[] = [];
@@ -173,11 +176,11 @@ async function broadSearch(
   deps: FillDeps,
   keywords: string,
   needed: number,
-): Promise<ShutterstockImage[]> {
-  const pool: ShutterstockImage[] = [];
+): Promise<StockImage[]> {
+  const pool: StockImage[] = [];
   const seen = new Set<string>();
   for (const query of broaderQueries(keywords)) {
-    const { images } = await deps.shutterstock.searchImages(
+    const { images } = await deps.search(
       query,
       perPageFor(needed),
     );
@@ -197,14 +200,14 @@ async function broadSearch(
  * ones rather than showing nothing.
  */
 export async function keepSearchableKeywords(
-  shutterstock: ShutterstockService,
+  search: FillDeps['search'],
   keywords: string[],
   minResults = 20,
 ): Promise<string[]> {
   const counted = await Promise.all(
     keywords.map(async (k) => {
       try {
-        const { totalCount } = await shutterstock.searchImages(k, 1);
+        const { totalCount } = await search(k, 3);
         return { k, count: totalCount };
       } catch {
         // Can't check it; let the user try it.
@@ -238,14 +241,14 @@ export async function quickFill(
   const [mainPool, avatarPool] = await Promise.all([
     broadSearch(deps, keywords, main.length || slots.length),
     avatars.length
-      ? deps.shutterstock
-          .searchImages(AVATAR_QUERY, perPageFor(avatars.length))
+      ? deps
+          .search(AVATAR_QUERY, perPageFor(avatars.length))
           .then((r) => r.images)
           .catch((error) => {
             deps.logger.warn(`Portrait search failed: ${String(error)}`);
-            return [] as ShutterstockImage[];
+            return [] as StockImage[];
           })
-      : Promise.resolve([] as ShutterstockImage[]),
+      : Promise.resolve([] as StockImage[]),
   ]);
 
   if (!mainPool.length && !avatarPool.length) {
@@ -286,12 +289,12 @@ export async function smartFill(
   // Searches run in parallel: a page can hold 5-20 slots and the searches are
   // unmetered, so sequential would be unusably slow. One slot failing must not
   // sink the rest; it just stays on its placeholder.
-  const resultsByKey = new Map<string, ShutterstockImage[]>();
+  const resultsByKey = new Map<string, StockImage[]>();
   await Promise.all(
     queries.map(async (q) => {
       const key = `${q.snippetId}::${q.token}`;
       try {
-        const { images } = await deps.shutterstock.searchImages(q.query, 9);
+        const { images } = await deps.search(q.query, 9);
         resultsByKey.set(key, images);
       } catch (error) {
         deps.logger.warn(

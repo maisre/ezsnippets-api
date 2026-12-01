@@ -149,6 +149,7 @@ export class LayoutsController {
       direction: dto?.direction,
       replaceExisting: dto?.replaceExisting,
       onlyMissing: dto?.onlyMissing,
+      provider: typeof dto?.provider === 'string' ? dto.provider : undefined,
     });
   }
 

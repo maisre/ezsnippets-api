@@ -1,6 +1,6 @@
 export class CustomizeImagesDto {
   /**
-   * 'quick' (default in the editor): one Shutterstock search for `keywords`,
+   * 'quick' (default in the editor): one stock photo search for `keywords`,
    * results handed out by slot shape, no AI. 'smart' (the default when omitted,
    * so older clients keep today's behaviour): OpenAI writes a query per slot,
    * falling back to quick if OpenAI fails.
@@ -15,7 +15,7 @@ export class CustomizeImagesDto {
 
   /**
    * Optional art direction folded into the query-derivation prompt, e.g.
-   * "warm, natural light, no people". Never passed to Shutterstock verbatim.
+   * "warm, natural light, no people". Never passed to the photo search verbatim.
    */
   direction?: string;
 
@@ -31,4 +31,10 @@ export class CustomizeImagesDto {
    * untouched. Independent of replaceExisting, which controls per-slot redo.
    */
   onlyMissing?: boolean;
+
+  /**
+   * Which photo source to search (see GET /images/providers). The default
+   * source when omitted.
+   */
+  provider?: string;
 }

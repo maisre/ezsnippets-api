@@ -8,7 +8,6 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import { ShutterstockImage, ImageSearchResult } from './interfaces';
-import { pickBest } from './image-fill';
 
 // Shutterstock search responses are watermarked preview comps. That is
 // deliberate: pages are mockups shown to a client for approval, and licensing
@@ -158,6 +157,7 @@ export class ShutterstockService {
   async searchImages(
     query: string,
     perPage: number = 9,
+    opts: { page?: number; orientation?: 'horizontal' | 'vertical' } = {},
   ): Promise<ImageSearchResult> {
     if (!this.apiToken) {
       this.logger.error('Shutterstock API token is not configured');
@@ -171,6 +171,8 @@ export class ShutterstockService {
       per_page: perPage.toString(),
       view: 'full',
     });
+    if (opts.page && opts.page > 1) searchParams.set('page', String(opts.page));
+    if (opts.orientation) searchParams.set('orientation', opts.orientation);
     const url = `${this.baseUrl}/images/search?${searchParams.toString()}`;
 
     try {
@@ -221,23 +223,6 @@ export class ShutterstockService {
         'Unable to connect to Shutterstock API. Please try again later.',
       );
     }
-  }
-
-  /**
-   * Search, then return the single result whose aspect ratio best fits the
-   * slot. Returns null when the search finds nothing, so callers can leave the
-   * slot on its placeholder rather than forcing a bad fit.
-   *
-   * `targetAspect` of null means no preference — take the top-ranked result,
-   * which is Shutterstock's own relevance ordering.
-   */
-  async findBestMatch(
-    query: string,
-    targetAspect: number | null,
-    perPage = 9,
-  ): Promise<ShutterstockImage | null> {
-    const { images } = await this.searchImages(query, perPage);
-    return pickBest(images, targetAspect);
   }
 
   private async handleApiError(response: Response): Promise<never> {

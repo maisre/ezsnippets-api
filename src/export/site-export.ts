@@ -94,7 +94,11 @@ async function buildSiteZip(
   for (const [name, buf] of assets) {
     zip.file(`assets/${name}`, buf);
   }
-  zip.file('license-manifest.csv', opts.licensingCsv);
+  // Only when there is something to license: a site built from free photos
+  // and uploads has no manifest.
+  if (countManifestRows(opts.licensingCsv) > 0) {
+    zip.file('license-manifest.csv', opts.licensingCsv);
+  }
   zip.file('README.txt', readme(countManifestRows(opts.licensingCsv)));
 
   const buffer = await zip.generateAsync({ type: 'nodebuffer' });
@@ -164,7 +168,11 @@ async function buildMultiPageSiteZip(
   for (const [name, buf] of assets) {
     zip.file(`assets/${name}`, buf);
   }
-  zip.file('license-manifest.csv', opts.licensingCsv);
+  // Only when there is something to license: a site built from free photos
+  // and uploads has no manifest.
+  if (countManifestRows(opts.licensingCsv) > 0) {
+    zip.file('license-manifest.csv', opts.licensingCsv);
+  }
   zip.file(
     'README.txt',
     readme(countManifestRows(opts.licensingCsv), site),
@@ -334,7 +342,9 @@ function readme(imageCount: number, site?: StaticSiteParts): string {
     '',
     'CONTENTS',
     ...contents,
-    '  license-manifest.csv  The Shutterstock images to license before publishing.',
+    ...(imageCount > 0
+      ? ['  license-manifest.csv  The Shutterstock images to license before publishing.']
+      : []),
     '',
     // Nothing to license means nothing to say: "The 0 Shutterstock photo(s)"
     // reads like a bug to the customer's client.

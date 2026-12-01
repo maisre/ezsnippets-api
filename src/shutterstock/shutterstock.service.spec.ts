@@ -1,5 +1,6 @@
 import { ShutterstockService } from './shutterstock.service';
-import { targetAspectFor, slotShapeFor } from './target-dimensions';
+import { targetAspectFor, slotShapeFor } from '../images/target-dimensions';
+import { pickBest } from '../images/image-fill';
 
 function mockSearch(images: Array<{ id: string; w: number; h: number; aspect: number }>) {
   global.fetch = jest.fn().mockResolvedValue({
@@ -36,7 +37,7 @@ describe('target-dimensions', () => {
   });
 });
 
-describe('ShutterstockService.findBestMatch', () => {
+describe('Shutterstock search + pickBest', () => {
   const service = new ShutterstockService();
 
   beforeAll(() => {
@@ -52,7 +53,7 @@ describe('ShutterstockService.findBestMatch', () => {
       { id: 'ultrawide', w: 900, h: 300, aspect: 3.0 },
     ]);
 
-    const best = await service.findBestMatch('coffee', 1.48);
+    const best = pickBest((await service.searchImages('coffee')).images as any, 1.48);
     expect(best?.id).toBe('wide');
   });
 
@@ -65,7 +66,7 @@ describe('ShutterstockService.findBestMatch', () => {
       { id: 'near', w: 420, h: 400, aspect: 1.05 },
     ]);
 
-    const best = await service.findBestMatch('anything', 1.0);
+    const best = pickBest((await service.searchImages('anything')).images as any, 1.0);
     expect(best?.id).toBe('near');
   });
 
@@ -75,12 +76,12 @@ describe('ShutterstockService.findBestMatch', () => {
       { id: 'second', w: 400, h: 400, aspect: 1.0 },
     ]);
 
-    const best = await service.findBestMatch('coffee', null);
+    const best = pickBest((await service.searchImages('coffee')).images as any, null);
     expect(best?.id).toBe('first');
   });
 
   it('returns null when the search finds nothing', async () => {
     mockSearch([]);
-    expect(await service.findBestMatch('zxcvbnm', 1.5)).toBeNull();
+    expect(pickBest((await service.searchImages('zxcvbnm')).images as any, 1.5)).toBeNull();
   });
 });

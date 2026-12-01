@@ -25,19 +25,19 @@ import { TemplatesService } from '../templates/templates.service';
 import { SnippetsService } from '../snippets/snippets.service';
 import { OrgsService } from '../orgs/orgs.service';
 import { PlansService } from '../plans/plans.service';
-import { ShutterstockService } from '../shutterstock';
+import { ImagesService } from '../images/images.service';
 import {
   targetAspectFor,
   slotShapeFor,
   isAvatarSlot,
-} from '../shutterstock/target-dimensions';
+} from '../images/target-dimensions';
 import {
   fillImages,
   keepSearchableKeywords,
   FillMode,
   ImageFillSummary,
-} from '../shutterstock/image-fill';
-import { wrapAffiliate, imagePageUrl } from '../shutterstock/affiliate';
+} from '../images/image-fill';
+import type { Licensing, PlacedImage } from '../images/images.service';
 import { validateSlug } from '../common/slug-rules';
 import {
   SCRATCH_PAD_LIMIT,
@@ -93,7 +93,7 @@ export class LayoutsService {
     private readonly snippetsService: SnippetsService,
     private readonly orgsService: OrgsService,
     private readonly plansService: PlansService,
-    private readonly shutterstockService: ShutterstockService,
+    private readonly imagesService: ImagesService,
     private readonly aiUsageService: AiUsageService,
     private readonly templatesService: TemplatesService,
     private readonly thumbnails: ThumbnailsService,
@@ -553,7 +553,10 @@ export class LayoutsService {
       description: layout.description,
     });
     return {
-      keywords: await keepSearchableKeywords(this.shutterstockService, keywords),
+      keywords: await keepSearchableKeywords(
+        (query, perPage) => this.imagesService.search(query, { perPage }),
+        keywords,
+      ),
     };
   }
 
@@ -569,6 +572,8 @@ export class LayoutsService {
       direction?: string;
       replaceExisting?: boolean;
       onlyMissing?: boolean;
+      /** Photo source; the default one when omitted. */
+      provider?: string;
     } = {},
   ): Promise<Layout & { imageFill: ImageFillSummary }> {
     const layout = await this.findOne(id, orgId);
@@ -648,7 +653,8 @@ export class LayoutsService {
     // marked done below so the "missing" count clears.
     const { picks, summary } = await fillImages(
       {
-        shutterstock: this.shutterstockService,
+        search: (query, perPage) =>
+          this.imagesService.search(query, { perPage, provider: options.provider }),
         openai: this.openaiService,
         consumeAi: async () => {
           await this.aiUsageService.consume(
@@ -670,17 +676,23 @@ export class LayoutsService {
       },
     );
 
-    const picksBySnippet = new Map<string, Array<{ token: string; image: any }>>();
-    for (const pick of picks) {
+    // Putting a photo on the page is the provider's business: some are copied
+    // to our bucket, some keep the provider's URL. A photo that fails to place
+    // leaves its slot empty.
+    const placedPicks = await this.imagesService.placeAll(String(orgId), picks);
+    summary.filled = placedPicks.length;
+
+    const picksBySnippet = new Map<string, Array<{ token: string; placed: PlacedImage }>>();
+    for (const pick of placedPicks) {
       const list = picksBySnippet.get(pick.snippetId) || [];
-      list.push({ token: pick.token, image: pick.image });
+      list.push({ token: pick.token, placed: pick.placed });
       picksBySnippet.set(pick.snippetId, list);
     }
 
     // Applies picks to one snippet reference and marks every targeted ref as
     // image-populated — even ones with no slots or no successful pick — so a
     // repeat "missing" run doesn't keep re-targeting them. Non-targeted refs are
-    // left as-is. Replacement is written as a unit so a stale shutterstockId can
+    // left as-is. Replacement is written as a unit so a stale source can
     // never outlive the image it belonged to.
     const applyPicks = (ref: any) => {
       const obj = ref.toObject ? ref.toObject() : { ...ref };
@@ -691,13 +703,13 @@ export class LayoutsService {
         const overrides = new Map<string, any>(
           (obj.imageReplacementOverride || []).map((o: any) => [o.token, o]),
         );
-        for (const { token, image } of forSnippet) {
+        for (const { token, placed } of forSnippet) {
           // Never let a pick land on an image the user already chose.
           if (!options.replaceExisting && overrides.get(token)?.replacement) continue;
           overrides.set(token, {
             token,
-            replacement: image.previewUrl,
-            shutterstockId: image.id,
+            replacement: placed.url,
+            source: placed.source,
           });
         }
         obj.imageReplacementOverride = Array.from(overrides.values());
@@ -907,58 +919,18 @@ export class LayoutsService {
   // listing them would tell them to license photos they cannot see. If you are
   // here because an image seems to be missing from the hand-off, check whether
   // it is parked before adding the array to this walk.
-  async getLicensing(
-    id: string,
-    orgId: string,
-  ): Promise<{
-    images: Array<{
-      shutterstockId: string;
-      previewUrl: string;
-      token: string;
-      uses: number;
-      licenseUrl: string;
-    }>;
-    collectionsEnabled: boolean;
-  }> {
+  async getLicensing(id: string, orgId: string): Promise<Licensing> {
     const layout = await this.findOne(id, orgId);
     if (!layout) {
       throw new NotFoundException(`Layout with id ${id} not found`);
     }
-
-    const byId = new Map<
-      string,
-      { shutterstockId: string; previewUrl: string; token: string; uses: number }
-    >();
-    const collect = (ref: any) => {
-      for (const o of ref?.imageReplacementOverride || []) {
-        if (!o?.shutterstockId) continue;
-        const existing = byId.get(o.shutterstockId);
-        if (existing) {
-          existing.uses += 1;
-        } else {
-          byId.set(o.shutterstockId, {
-            shutterstockId: o.shutterstockId,
-            previewUrl: o.replacement,
-            token: o.token,
-            uses: 1,
-          });
-        }
-      }
-    };
-    const navRef = toSnippetRef(layout.nav);
-    const footerRef = toSnippetRef(layout.footer);
-    if (navRef) collect(navRef);
-    if (footerRef) collect(footerRef);
+    const refs: any[] = [toSnippetRef(layout.nav), toSnippetRef(layout.footer)];
     for (const sp of (layout.subPages as any[]) || []) {
-      for (const s of sp.snippets || []) collect(s);
+      refs.push(...(sp.snippets || []));
     }
-    return {
-      images: [...byId.values()].map((i) => ({
-        ...i,
-        licenseUrl: wrapAffiliate(imagePageUrl(i.shutterstockId)),
-      })),
-      collectionsEnabled: this.shutterstockService.isCollectionsConfigured,
-    };
+    return this.imagesService.licensing(
+      refs.flatMap((ref) => ref?.imageReplacementOverride || []),
+    );
   }
 
   // Build a shareable, affiliate-attributed "license everything" link on demand
@@ -973,11 +945,12 @@ export class LayoutsService {
       throw new NotFoundException(`Layout with id ${id} not found`);
     }
     const { images } = await this.getLicensing(id, orgId);
-    const shareUrl = await this.shutterstockService.createShareableCollection(
-      layout.name || 'layout',
-      images.map((i) => i.shutterstockId),
-    );
-    return { licenseAllUrl: wrapAffiliate(shareUrl) };
+    return {
+      licenseAllUrl: await this.imagesService.createLicenseAllUrl(
+        layout.name || 'layout',
+        images,
+      ),
+    };
   }
 
   // Build a downloadable static-site zip for a layout: one HTML file per

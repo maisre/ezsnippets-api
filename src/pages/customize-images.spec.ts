@@ -40,7 +40,20 @@ function buildService(opts: {
   const snippetsService: any = {
     findOne: async (id: string) => opts.snippets.find((s) => String(s._id) === id),
   };
-  const shutterstock: any = { searchImages: opts.searchImages };
+  // Stand-in for ImagesService with a hotlink provider: search is the mock, and
+  // placing a photo keeps its preview URL.
+  const shutterstock: any = {
+    searchImages: opts.searchImages,
+    search: (query: string, o: any) => opts.searchImages(query, o.perPage),
+    placeAll: async (_orgId: string, picks: any[]) =>
+      picks.map((p) => ({
+        ...p,
+        placed: {
+          url: p.image.previewUrl,
+          source: { provider: 'shutterstock', id: p.image.id },
+        },
+      })),
+  };
   // Metering is exercised in the ai-usage tests; here it just needs to allow the
   // call through so the image flow under test can run.
   const aiUsage: any = { consume: jest.fn().mockResolvedValue(undefined) };
@@ -98,7 +111,7 @@ describe('PagesService.customizeImages', () => {
     await service.customizeImages(PAGE_ID, ORG_ID);
 
     expect(saved[0][0].imageReplacementOverride).toEqual([
-      { token: 'hero', replacement: 'https://ss/a.jpg', shutterstockId: 'SS-111' },
+      { token: 'hero', replacement: 'https://ss/a.jpg', source: { provider: 'shutterstock', id: 'SS-111' } },
     ]);
   });
 
@@ -123,7 +136,7 @@ describe('PagesService.customizeImages', () => {
     expect(written[0]).toEqual({
       token: 'hero',
       replacement: 'https://ss/new.jpg',
-      shutterstockId: 'SS-NEW',
+      source: { provider: 'shutterstock', id: 'SS-NEW' },
     });
     expect(JSON.stringify(written)).not.toContain('SS-OLD');
   });
@@ -144,7 +157,7 @@ describe('PagesService.customizeImages', () => {
     expect(saved[0][0].imageReplacementOverride[0]).toEqual({
       token: 'hero',
       replacement: 'https://ss/b.jpg',
-      shutterstockId: 'SS-222',
+      source: { provider: 'shutterstock', id: 'SS-222' },
     });
   });
 
@@ -210,7 +223,7 @@ describe('PagesService.customizeImages', () => {
     // The failed slot is simply absent; the successful one is written.
     const written = saved[0][0].imageReplacementOverride;
     expect(written).toEqual([
-      { token: 'avatar', replacement: 'https://ss/c.jpg', shutterstockId: 'SS-333' },
+      { token: 'avatar', replacement: 'https://ss/c.jpg', source: { provider: 'shutterstock', id: 'SS-333' } },
     ]);
   });
 
@@ -235,7 +248,7 @@ describe('PagesService.customizeImages', () => {
 
     await service.customizeImages(PAGE_ID, ORG_ID);
 
-    const ids = saved[0][0].imageReplacementOverride.map((o: any) => o.shutterstockId);
+    const ids = saved[0][0].imageReplacementOverride.map((o: any) => o.source.id);
     expect(new Set(ids).size).toBe(2);
   });
 });
@@ -276,7 +289,7 @@ describe('PagesService.customizeImages quick mode', () => {
     expect(searchImages.mock.calls[0][0]).toBe('craft brewery');
 
     const byToken = Object.fromEntries(
-      saved[0][0].imageReplacementOverride.map((o: any) => [o.token, o.shutterstockId]),
+      saved[0][0].imageReplacementOverride.map((o: any) => [o.token, o.source.id]),
     );
     expect(byToken).toEqual({ hero: 'W', card: 'C', tall: 'T', face: 'FACE' });
     expect(result.imageFill).toMatchObject({
@@ -329,7 +342,7 @@ describe('PagesService.customizeImages quick mode', () => {
     const result: any = await service.customizeImages(PAGE_ID, ORG_ID);
 
     expect(searchImages.mock.calls[0][0]).toBe('Bean Co');
-    expect(saved[0][0].imageReplacementOverride[0].shutterstockId).toBe('A');
+    expect(saved[0][0].imageReplacementOverride[0].source.id).toBe('A');
     expect(result.imageFill).toMatchObject({ mode: 'quick', fellBack: true, keywords: 'Bean Co' });
   });
 
@@ -360,7 +373,7 @@ describe('PagesService.customizeImages quick mode', () => {
     await service.customizeImages(PAGE_ID, ORG_ID);
 
     const byToken = Object.fromEntries(
-      saved[0][0].imageReplacementOverride.map((o: any) => [o.token, o.shutterstockId]),
+      saved[0][0].imageReplacementOverride.map((o: any) => [o.token, o.source.id]),
     );
     expect(byToken).toEqual({ card: 'SS-1', hero: 'SS-2' });
   });
@@ -378,7 +391,7 @@ describe('PagesService.customizeImages quick mode', () => {
     await service.customizeImages(PAGE_ID, ORG_ID, { onlyMissing: true });
 
     expect(saved[0][0].imageReplacementOverride).toEqual([
-      { token: 'hero', replacement: 'https://ss/SS-9.jpg', shutterstockId: 'SS-9' },
+      { token: 'hero', replacement: 'https://ss/SS-9.jpg', source: { provider: 'shutterstock', id: 'SS-9' } },
     ]);
   });
 
@@ -394,7 +407,7 @@ describe('PagesService.customizeImages quick mode', () => {
     await service.customizeImages(PAGE_ID, ORG_ID);
 
     expect(saved[0][0].imageReplacementOverride).toEqual([chosen]);
-    expect(saved[0][1].imageReplacementOverride[0].shutterstockId).toBe('SS-9');
+    expect(saved[0][1].imageReplacementOverride[0].source.id).toBe('SS-9');
   });
 
   it('searches for and fills each copy of a repeated snippet separately', async () => {
@@ -418,7 +431,7 @@ describe('PagesService.customizeImages quick mode', () => {
       's1#1',
     ]);
     // …and each got its own photo.
-    expect(saved[0].map((sa: any) => sa.imageReplacementOverride[0].shutterstockId)).toEqual([
+    expect(saved[0].map((sa: any) => sa.imageReplacementOverride[0].source.id)).toEqual([
       'SS-A',
       'SS-B',
     ]);

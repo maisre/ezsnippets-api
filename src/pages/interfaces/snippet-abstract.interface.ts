@@ -1,4 +1,5 @@
 import { Document } from 'mongoose';
+import type { ImageSource } from '../../images/providers/image-provider';
 
 export interface SnippetAbstract extends Document {
   readonly id: String;
@@ -14,13 +15,15 @@ export interface SnippetAbstract extends Document {
   readonly imageReplacementOverride?: Array<{
     token: string;
     replacement: string;
-    // Set only when `replacement` is a Shutterstock preview comp. Pages are
-    // mockups shown to a client using watermarked comps; once the client
-    // approves, this id list is what the licensing hand-off is assembled from.
+    // Set only when `replacement` is a stock photo: which provider it came
+    // from and its id there. Drives the licensing hand-off for paid sources.
     //
     // MUST be written atomically with `replacement` — an override replaced by
-    // an upload or a different stock image has to clear/overwrite this, or the
-    // user would later be told to license an image no longer on their page.
+    // an upload or a different photo has to clear/overwrite this, or the user
+    // would later be told to license an image no longer on their page.
+    source?: ImageSource;
+    // Legacy form of `source` for Shutterstock, on overrides saved before
+    // sources existed. Read through sourceOf(); never written any more.
     shutterstockId?: string;
   }>;
   readonly aiCustomized?: boolean;

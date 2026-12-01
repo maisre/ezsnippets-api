@@ -7,13 +7,13 @@ import { SnippetsModule } from '../snippets/snippets.module';
 import { OpenaiModule } from '../openai';
 import { OrgsModule } from '../orgs/orgs.module';
 import { PlansModule } from '../plans/plans.module';
-import { ShutterstockModule } from '../shutterstock';
+import { ImagesModule } from '../images/images.module';
 import { AiUsageModule } from '../ai-usage';
 import { TemplatesModule } from '../templates/templates.module';
 import { ThumbnailsModule } from '../thumbnails/thumbnails.module';
 
 @Module({
-  imports: [DatabaseModule, SnippetsModule, OpenaiModule.forRootAsync(), OrgsModule, forwardRef(() => PlansModule), ShutterstockModule, AiUsageModule, forwardRef(() => TemplatesModule), ThumbnailsModule],
+  imports: [DatabaseModule, SnippetsModule, OpenaiModule.forRootAsync(), OrgsModule, forwardRef(() => PlansModule), ImagesModule, AiUsageModule, forwardRef(() => TemplatesModule), ThumbnailsModule],
   controllers: [PagesController],
   providers: [PagesService, ...pageProviders],
   exports: [PagesService],

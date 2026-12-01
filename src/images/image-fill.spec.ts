@@ -1,7 +1,7 @@
 import { assignByShape, keywordsFor, perPageFor, pickBest, FillSlot } from './image-fill';
 
 function img(id: string, aspect: number) {
-  return { id, description: '', previewUrl: '', width: 0, height: 0, aspect };
+  return { provider: 'pixabay' as const, id, description: '', previewUrl: '', width: 0, height: 0, aspect };
 }
 
 function slot(token: string, targetAspect: number | null): FillSlot {

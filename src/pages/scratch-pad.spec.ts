@@ -1,5 +1,7 @@
 import { PagesService } from './pages.service';
 import { SCRATCH_PAD_LIMIT } from '../common/scratch-pad';
+import { ImagesService } from '../images/images.service';
+import { ShutterstockProvider } from '../images/providers/shutterstock.provider';
 
 // findOne() validates both ids as ObjectIds, so fixtures need real ones.
 const PAGE_ID = '507f1f77bcf86cd799439011';
@@ -221,8 +223,15 @@ describe('PagesService scratch pad', () => {
         snippets: [onPage],
         scratchPad: [parked],
       });
-      // getLicensing consults the Shutterstock client only for this flag.
-      (service as any).shutterstockService = { canEditCollections: () => false };
+      // The real image service, so this also covers reading overrides saved
+      // before sources existed (they carry only `shutterstockId`).
+      const client: any = { isConfigured: true, isCollectionsConfigured: false };
+      (service as any).imagesService = new ImagesService(
+        [new ShutterstockProvider(client)],
+        {} as any,
+        {} as any,
+        client,
+      );
 
       const { images } = await service.getLicensing(PAGE_ID, ORG_ID);
       const ids = images.map((i) => i.shutterstockId);
